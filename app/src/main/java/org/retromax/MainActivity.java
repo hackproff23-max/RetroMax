@@ -2,6 +2,7 @@ package org.retromax;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.ClipData;
 import android.content.Intent;
 import android.database.Cursor;
@@ -71,17 +72,6 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.BLACK);
-        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
-            @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
-                int top = 0;
-                if (Build.VERSION.SDK_INT >= 28) {
-                    DisplayCutout dc = insets.getDisplayCutout();
-                    if (dc != null) top = dc.getSafeInsetTop();
-                }
-                v.setPadding(0, top, 0, 0);
-                return insets;
-            }
-        });
 
         ImageView hdr = new ImageView(this);
         hdr.setImageResource(R.drawable.hdr);
@@ -366,24 +356,59 @@ public class MainActivity extends Activity {
     }
 
     private void showMenu() {
-        final String[] items = {"Adicionar pasta de ROMs", "Adicionar arquivos de ROM", "Atualizar biblioteca",
-                "Limpar histórico", "Sobre o RetroMax"};
-        dlg().setTitle("Menu").setItems(items, new android.content.DialogInterface.OnClickListener() {
-            @Override public void onClick(android.content.DialogInterface d, int which) {
-                switch (which) {
-                    case 0: pickTree(); break;
-                    case 1: pendingSys = -1; pickFiles(); break;
-                    case 2: rescan(); break;
-                    case 3: lib.clearHistory(); refresh(); toast("Histórico limpo"); break;
-                    case 4:
-                        dlg().setTitle("RetroMax 1.0")
-                                .setMessage("Emulador multiplataforma: GBA, SNES, Mega Drive e Nintendo 64.\n\n"
-                                        + "Cores libretro: mGBA, Snes9x, Genesis Plus GX e Mupen64Plus-Next.")
-                                .setPositiveButton("OK", null).show();
-                        break;
-                }
+        final Dialog d = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
+        final MenuPanelView mv = new MenuPanelView(this);
+        mv.setListener(new MenuPanelView.Listener() {
+            @Override public void onItem(int i) {
+                d.dismiss();
+                menuAction(i);
             }
-        }).show();
+        });
+        FrameLayout box = new FrameLayout(this);
+        int w = (int) (getResources().getDisplayMetrics().widthPixels * 0.94f);
+        box.addView(mv, new FrameLayout.LayoutParams(w, WRAP, Gravity.CENTER));
+        box.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { d.dismiss(); }
+        });
+        d.setContentView(box, new ViewGroup.LayoutParams(MATCH, MATCH));
+        d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        d.getWindow().setDimAmount(0.65f);
+        d.getWindow().setLayout(MATCH, MATCH);
+        d.setOnKeyListener(new android.content.DialogInterface.OnKeyListener() {
+            @Override public boolean onKey(android.content.DialogInterface dl, int code, KeyEvent ev) {
+                if (ev.getAction() != KeyEvent.ACTION_DOWN) return false;
+                switch (code) {
+                    case KeyEvent.KEYCODE_DPAD_UP: mv.moveFocus(-1); return true;
+                    case KeyEvent.KEYCODE_DPAD_DOWN: mv.moveFocus(1); return true;
+                    case KeyEvent.KEYCODE_DPAD_CENTER:
+                    case KeyEvent.KEYCODE_ENTER:
+                    case KeyEvent.KEYCODE_BUTTON_A: mv.activate(); return true;
+                    case KeyEvent.KEYCODE_BUTTON_B:
+                    case KeyEvent.KEYCODE_BUTTON_START: d.dismiss(); return true;
+                }
+                return false;
+            }
+        });
+        d.show();
+        d.getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+    }
+
+    private void menuAction(int which) {
+        switch (which) {
+            case 0: pickTree(); break;
+            case 1: pendingSys = -1; pickFiles(); break;
+            case 2: rescan(); break;
+            case 3: lib.clearHistory(); refresh(); toast("Histórico limpo"); break;
+            case 4:
+                dlg().setTitle("RetroMax 1.0")
+                        .setMessage("Emulador multiplataforma: GBA, SNES, Mega Drive e Nintendo 64.\n\n"
+                                + "Cores libretro: mGBA, Snes9x, Genesis Plus GX e Mupen64Plus-Next.")
+                        .setPositiveButton("OK", null).show();
+                break;
+        }
     }
 
     private void showAddDialog() {
