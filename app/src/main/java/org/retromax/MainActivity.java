@@ -26,55 +26,12 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        float d = getResources().getDisplayMetrics().density;
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
-        root.setPadding((int) (28 * d), (int) (28 * d), (int) (28 * d), (int) (28 * d));
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF1B0B3A, 0xFF4B1F8F}));
-
-        TextView t = new TextView(this);
-        t.setText("RetroMax");
-        t.setTextColor(Color.WHITE);
-        t.setTextSize(38);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setGravity(Gravity.CENTER);
-        root.addView(t);
-
-        TextView s = new TextView(this);
-        s.setText("Escolha o console e depois a ROM");
-        s.setTextColor(0xFFD6C6FF);
-        s.setTextSize(15);
-        s.setGravity(Gravity.CENTER);
-        s.setPadding(0, (int) (6 * d), 0, (int) (28 * d));
-        root.addView(s);
-
-        addBtn(root, "Game Boy Advance", "gba", d);
-        addBtn(root, "Super Nintendo", "snes", d);
-        addBtn(root, "Mega Drive / Genesis", "md", d);
-        addBtn(root, "Nintendo 64", "n64", d);
-        setContentView(root);
-    }
-
-    private void addBtn(LinearLayout root, String label, final String sys, float d) {
-        Button bt = new Button(this);
-        bt.setText(label);
-        bt.setTextColor(Color.WHITE);
-        bt.setTextSize(17);
-        bt.setAllCaps(false);
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(0xFF7C3AED);
-        g.setCornerRadius(18 * d);
-        bt.setBackground(g);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, (int) (62 * d));
-        lp.setMargins(0, 0, 0, (int) (14 * d));
-        bt.setLayoutParams(lp);
-        bt.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { pick(sys); }
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        HomeView hv = new HomeView(this);
+        hv.setListener(new HomeView.Listener() {
+            @Override public void onSystem(String sys) { pick(sys); }
         });
-        root.addView(bt);
+        setContentView(hv);
     }
 
     private void pick(String sys) {
