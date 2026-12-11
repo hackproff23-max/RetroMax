@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.10)
+project(retromax)
+add_library(retromax SHARED retro.cpp)
+find_library(log-lib log)
+target_link_libraries(retromax ${log-lib} android EGL GLESv3 dl)
