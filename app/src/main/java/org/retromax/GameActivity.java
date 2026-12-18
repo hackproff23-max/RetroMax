@@ -37,7 +37,8 @@ public class GameActivity extends Activity {
         final String system = getIntent().getStringExtra("system");
         final String rom = getIntent().getStringExtra("rom");
         final boolean es3 = "n64".equals(system);
-        final String core = getApplicationInfo().nativeLibraryDir + "/libcore_" + system + ".so";
+        String ck = getIntent().getStringExtra("core");
+        final String core = getApplicationInfo().nativeLibraryDir + "/libcore_" + (ck != null ? ck : system) + ".so";
         final File sys = new File(getFilesDir(), "system");
         File sv = getExternalFilesDir("saves");
         final File save = sv != null ? sv : new File(getFilesDir(), "saves");

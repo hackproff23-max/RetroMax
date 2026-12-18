@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Baixa os cores libretro (buildbot oficial) e coloca em jniLibs como libcore_<sistema>.so
 BASE=https://buildbot.libretro.com/nightly/android/latest
-declare -A CORES=( [gba]=mgba [snes]=snes9x [md]=genesis_plus_gx [n64]=mupen64plus_next_gles3 )
+declare -A CORES=( [gba]=mgba [snes]=snes9x [md]=genesis_plus_gx [n64]=mupen64plus_next_gles3 [32x]=picodrive )
 for abi in arm64-v8a armeabi-v7a; do
   mkdir -p "app/src/main/jniLibs/$abi"
   for k in "${!CORES[@]}"; do

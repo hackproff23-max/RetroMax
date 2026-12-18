@@ -9,12 +9,16 @@ import android.provider.DocumentsContract;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedInputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 /** Biblioteca de ROMs, favoritos e histórico (SharedPreferences + JSON). */
 public final class Lib {
@@ -27,6 +31,7 @@ public final class Lib {
         public int sys;
         public long time;
         public boolean tree;
+        public String inner;   // arquivo dentro do .zip (null se não for zip)
     }
 
     private final SharedPreferences sp;
@@ -47,6 +52,8 @@ public final class Lib {
         r.sys = o.optInt("s");
         r.time = o.optLong("t");
         r.tree = o.optBoolean("r");
+        String in = o.optString("i");
+        r.inner = in.isEmpty() ? null : in;
         return r;
     }
 
@@ -57,6 +64,7 @@ public final class Lib {
         o.put("s", r.sys);
         o.put("t", r.time);
         o.put("r", r.tree);
+        if (r.inner != null) o.put("i", r.inner);
         return o;
     }
 
@@ -88,17 +96,102 @@ public final class Lib {
         } catch (Exception ignored) { }
     }
 
-    /** Detecta o console pela extensão; -1 se desconhecida. */
-    public static int sysFromName(String name) {
-        if (name == null) return -1;
+    public static String ext(String name) {
+        if (name == null) return "";
         int d = name.lastIndexOf('.');
-        if (d < 0) return -1;
-        String e = name.substring(d + 1).toLowerCase(Locale.ROOT);
-        if (e.equals("gba")) return 0;
-        if (e.equals("sfc") || e.equals("smc") || e.equals("swc") || e.equals("fig")) return 1;
-        if (e.equals("md") || e.equals("gen") || e.equals("smd") || e.equals("bin")) return 2;
+        return d < 0 ? "" : name.substring(d + 1).toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Console pela extensão (sem olhar o conteúdo); -1 se desconhecida.
+     * N64: z64 n64 v64 | GBA: gba agb (bin) | SNES: sfc smc swc fig bs | Mega Drive: md gen smd bin 32x.
+     * ".bin" sozinho vale Mega Drive; use sniffBin() para separar de GBA.
+     */
+    public static int sysFromName(String name) {
+        String e = ext(name);
+        if (e.equals("gba") || e.equals("agb")) return 0;
+        if (e.equals("sfc") || e.equals("smc") || e.equals("swc") || e.equals("fig") || e.equals("bs")) return 1;
+        if (e.equals("md") || e.equals("gen") || e.equals("smd") || e.equals("bin") || e.equals("32x")) return 2;
         if (e.equals("n64") || e.equals("z64") || e.equals("v64")) return 3;
         return -1;
+    }
+
+    /** ".bin": GBA se o cabeçalho tiver o logo Nintendo (0x04) e o byte fixo 0x96 em 0xB2; senão Mega Drive. */
+    static int binSys(byte[] h, int n) {
+        if (n >= 0xB3 && (h[4] & 0xFF) == 0x24 && (h[5] & 0xFF) == 0xFF && (h[6] & 0xFF) == 0xAE
+                && (h[7] & 0xFF) == 0x51 && (h[0xB2] & 0xFF) == 0x96) return 0;
+        return 2;
+    }
+
+    private static int readHeader(InputStream in, byte[] buf) {
+        int n = 0;
+        try {
+            while (n < buf.length) {
+                int k = in.read(buf, n, buf.length - n);
+                if (k <= 0) break;
+                n += k;
+            }
+        } catch (Exception ignored) { }
+        return n;
+    }
+
+    static int sniffBin(Context c, Uri uri) {
+        InputStream in = null;
+        try {
+            in = c.getContentResolver().openInputStream(uri);
+            byte[] h = new byte[0xC0];
+            return binSys(h, readHeader(in, h));
+        } catch (Exception e) {
+            return 2;
+        } finally {
+            if (in != null) try { in.close(); } catch (Exception ignored) { }
+        }
+    }
+
+    /** Lê o .zip e acha a primeira ROM conhecida. Retorna {nomeInterno, console} ou null. */
+    static String[] sniffZip(Context c, Uri uri, boolean acceptAny) {
+        ZipInputStream zis = null;
+        try {
+            zis = new ZipInputStream(new BufferedInputStream(c.getContentResolver().openInputStream(uri)));
+            String first = null;
+            ZipEntry ze;
+            while ((ze = zis.getNextEntry()) != null) {
+                if (ze.isDirectory()) continue;
+                String n = ze.getName();
+                if (first == null) first = n;
+                int s;
+                if (ext(n).equals("bin")) {
+                    byte[] h = new byte[0xC0];
+                    s = binSys(h, readHeader(zis, h));
+                } else s = sysFromName(n);
+                if (s >= 0) return new String[]{n, String.valueOf(s)};
+            }
+            if (acceptAny && first != null) return new String[]{first, "-1"};
+        } catch (Exception ignored) {
+        } finally {
+            if (zis != null) try { zis.close(); } catch (Exception ignored) { }
+        }
+        return null;
+    }
+
+    /** Identifica um arquivo (ROM solta, .bin ou .zip). null se não for uma ROM conhecida. */
+    public static Rom identify(Context c, Uri uri, String name, int fallbackSys, boolean tree) {
+        String e = ext(name);
+        int sys = -1;
+        String inner = null;
+        if (e.equals("zip")) {
+            String[] z = sniffZip(c, uri, fallbackSys >= 0);
+            if (z != null) { inner = z[0]; sys = Integer.parseInt(z[1]); }
+        } else if (e.equals("bin")) {
+            sys = sniffBin(c, uri);
+        } else {
+            sys = sysFromName(name);
+        }
+        if (sys < 0) sys = fallbackSys;
+        if (sys < 0) return null;
+        Rom r = new Rom();
+        r.uri = uri.toString(); r.name = name; r.sys = sys; r.inner = inner; r.tree = tree;
+        return r;
     }
 
     public static String title(String fileName) {
@@ -142,7 +235,7 @@ public final class Lib {
     public void pushHistory(Rom r) {
         for (int i = hist.size() - 1; i >= 0; i--) if (hist.get(i).uri.equals(r.uri)) hist.remove(i);
         Rom c = new Rom();
-        c.uri = r.uri; c.name = r.name; c.sys = r.sys; c.tree = r.tree;
+        c.uri = r.uri; c.name = r.name; c.sys = r.sys; c.tree = r.tree; c.inner = r.inner;
         c.time = System.currentTimeMillis();
         hist.add(0, c);
         while (hist.size() > 40) hist.remove(hist.size() - 1);
@@ -198,13 +291,8 @@ public final class Lib {
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
                     if (depth < 4) scan(c, tree, id, depth + 1, out);
                 } else {
-                    int s = sysFromName(name);
-                    if (s >= 0) {
-                        Rom r = new Rom();
-                        r.uri = DocumentsContract.buildDocumentUriUsingTree(tree, id).toString();
-                        r.name = name; r.sys = s; r.tree = true;
-                        out.add(r);
-                    }
+                    Rom r = identify(c, DocumentsContract.buildDocumentUriUsingTree(tree, id), name, -1, true);
+                    if (r != null) out.add(r);
                 }
             }
         } finally { cur.close(); }

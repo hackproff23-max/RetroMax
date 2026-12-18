@@ -31,11 +31,14 @@ import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
     private static final int REQ_FILES = 1, REQ_TREE = 2;
@@ -495,38 +498,45 @@ public class MainActivity extends Activity {
         }
 
         if (req == REQ_FILES) {
-            List<Uri> uris = new ArrayList<Uri>();
+            final List<Uri> uris = new ArrayList<Uri>();
             ClipData cd = data.getClipData();
             if (cd != null) for (int i = 0; i < cd.getItemCount(); i++) uris.add(cd.getItemAt(i).getUri());
             else if (data.getData() != null) uris.add(data.getData());
 
-            int added = 0;
-            Lib.Rom last = null;
-            for (Uri u : uris) {
-                try {
-                    getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                } catch (Exception ignored) { }
-                String name = displayName(u);
-                int s = Lib.sysFromName(name);
-                if (s < 0) s = pendingSys;
-                if (s < 0) continue;
-                Lib.Rom r = new Lib.Rom();
-                r.uri = u.toString(); r.name = name; r.sys = s; r.tree = false;
-                if (lib.add(r)) added++;
-                last = r;
-            }
-            boolean fromCard = pendingSys >= 0 && tab == 0;
+            final int fb = pendingSys;
+            final boolean fromCard = pendingSys >= 0 && tab == 0;
             pendingSys = -1;
-            refresh();
-            if (last == null) toast("Formato de ROM não reconhecido");
-            else if (fromCard && uris.size() == 1) launch(last);
-            else toast(added + " ROMs adicionadas");
+            toast("Identificando ROMs...");
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    final List<Lib.Rom> found = new ArrayList<Lib.Rom>();
+                    for (Uri u : uris) {
+                        try {
+                            getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        } catch (Exception ignored) { }
+                        Lib.Rom r = Lib.identify(MainActivity.this, u, displayName(u), fb, false);
+                        if (r != null) found.add(r);
+                    }
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            int added = 0;
+                            for (Lib.Rom r : found) if (lib.add(r)) added++;
+                            refresh();
+                            if (found.isEmpty()) toast("Formato de ROM não reconhecido");
+                            else if (fromCard && uris.size() == 1) launch(found.get(0));
+                            else toast(added + " ROMs adicionadas");
+                        }
+                    });
+                }
+            }).start();
         }
     }
 
     // ------------------------------------------------------------------ jogar
     private void launch(final Lib.Rom r) {
-        if (!new File(getApplicationInfo().nativeLibraryDir, "libcore_" + Lib.SYS[r.sys] + ".so").exists()) {
+        final String fileName = r.inner != null ? r.inner : r.name;
+        final String coreKey = Lib.ext(fileName).equals("32x") ? "32x" : Lib.SYS[r.sys];
+        if (!new File(getApplicationInfo().nativeLibraryDir, "libcore_" + coreKey + ".so").exists()) {
             toast("Core desse console não está no APK");
             return;
         }
@@ -539,16 +549,25 @@ public class MainActivity extends Activity {
                     dir.mkdirs();
                     File[] old = dir.listFiles();
                     if (old != null) for (File f : old) f.delete();
-                    File out = new File(dir, r.name.replaceAll("[^A-Za-z0-9._ -]", "_"));
+                    String base = fileName.substring(fileName.lastIndexOf('/') + 1);
+                    File out = new File(dir, base.replaceAll("[^A-Za-z0-9._ -]", "_"));
                     InputStream in = getContentResolver().openInputStream(uri);
-                    FileOutputStream os = new FileOutputStream(out);
-                    byte[] buf = new byte[1 << 16];
-                    int n;
-                    while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
-                    os.close();
-                    in.close();
+                    if (r.inner != null) {
+                        ZipInputStream zis = new ZipInputStream(new BufferedInputStream(in));
+                        ZipEntry ze;
+                        boolean ok = false;
+                        while ((ze = zis.getNextEntry()) != null) {
+                            if (ze.getName().equals(r.inner)) { copy(zis, out); ok = true; break; }
+                        }
+                        zis.close();
+                        if (!ok) throw new Exception("ROM não encontrada dentro do zip");
+                    } else {
+                        copy(in, out);
+                        in.close();
+                    }
                     final Intent g = new Intent(MainActivity.this, GameActivity.class);
                     g.putExtra("system", Lib.SYS[r.sys]);
+                    g.putExtra("core", coreKey);
                     g.putExtra("rom", out.getAbsolutePath());
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
@@ -565,6 +584,15 @@ public class MainActivity extends Activity {
                 }
             }
         }).start();
+    }
+
+    private static void copy(InputStream in, File out) throws java.io.IOException {
+        FileOutputStream os = new FileOutputStream(out);
+        try {
+            byte[] buf = new byte[1 << 16];
+            int n;
+            while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+        } finally { os.close(); }
     }
 
     private String displayName(Uri uri) {
