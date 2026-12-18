@@ -15,7 +15,7 @@ public class MenuPanelView extends View {
     public interface Listener { void onItem(int i); }
 
     // retângulos na imagem do painel (857 x 858)
-    private static final float[][] R = {
+    private static final float[][] RECTS = {
             {38, 155, 815, 272}, {38, 287, 815, 390}, {38, 402, 815, 505},
             {38, 518, 815, 620}, {38, 632, 815, 735}, {260, 752, 585, 835}};
     private final Bitmap panel;
@@ -52,7 +52,7 @@ public class MenuPanelView extends View {
 
     private RectF rect(int i) {
         float s = getWidth() / 857f;
-        return new RectF(R[i][0] * s, R[i][1] * s, R[i][2] * s, R[i][3] * s);
+        return new RectF(RECTS[i][0] * s, RECTS[i][1] * s, RECTS[i][2] * s, RECTS[i][3] * s);
     }
 
     private int hit(float x, float y) {
