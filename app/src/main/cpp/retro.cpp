@@ -81,17 +81,39 @@ static std::mutex g_amx;
 static std::vector<int16_t> g_ring(RING);
 static size_t g_rd = 0, g_wr = 0;
 
+static std::string g_logPath;
+static int g_logLines = 0, g_fc = 0;
+static void stage(const char* fmt, ...) {
+    char buf[600];
+    va_list a; va_start(a, fmt); vsnprintf(buf, sizeof(buf), fmt, a); va_end(a);
+    LOGI("%s", buf);
+    bool always = strncmp(buf, "FIM", 3) == 0 || strncmp(buf, "PAUSA", 5) == 0;
+    if (g_logPath.empty() || (g_logLines > 120 && !always)) return;
+    FILE* f = fopen(g_logPath.c_str(), "a");
+    if (!f) return;
+    fprintf(f, "%s\n", buf);
+    fclose(f);
+    g_logLines++;
+}
+
 template <class T> static bool sym(T& f, const char* n) {
     f = (T)dlsym(g_lib, n);
-    if (!f) LOGI("simbolo ausente: %s", n);
+    if (!f) stage("ERRO simbolo ausente: %s", n);
     return f != nullptr;
 }
 
 // ---------- callbacks do core ----------
-static void core_log(int, const char* fmt, ...) {
+static void core_log(int level, const char* fmt, ...) {
+    char buf[500];
     va_list a; va_start(a, fmt);
-    __android_log_vprint(ANDROID_LOG_INFO, "core", fmt, a);
+    vsnprintf(buf, sizeof(buf), fmt, a);
     va_end(a);
+    __android_log_print(ANDROID_LOG_INFO, "core", "%s", buf);
+    if (level >= 2) {
+        size_t n = strlen(buf);
+        while (n && (buf[n - 1] == '\n' || buf[n - 1] == '\r')) buf[--n] = 0;
+        stage("core[%d]: %s", level, buf);
+    }
 }
 static uintptr_t hw_fbo(void) { return g_fbo; }
 static retro_proc_address_t hw_proc(const char* n) {
@@ -212,6 +234,8 @@ static void setupFbo() {
             glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, g_rbo);
         }
     }
+    GLenum st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    stage("FBO %ux%u status=0x%x (0x8cd5 = ok)", g_fboW, g_fboH, (unsigned)st);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
@@ -338,6 +362,9 @@ JNIEXPORT void JNICALL Java_org_retromax_Native_glInit(JNIEnv*, jclass, jboolean
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    const char* gr = (const char*)glGetString(GL_RENDERER);
+    const char* gv = (const char*)glGetString(GL_VERSION);
+    stage("GL: %s | %s | es3=%d", gr ? gr : "?", gv ? gv : "?", (int)es3);
 }
 
 JNIEXPORT jboolean JNICALL Java_org_retromax_Native_load(JNIEnv* env, jclass, jstring jcore, jstring jrom, jstring jsys, jstring jsave) {
@@ -347,7 +374,8 @@ JNIEXPORT jboolean JNICALL Java_org_retromax_Native_load(JNIEnv* env, jclass, js
     g_srm = g_save + "/" + baseName(rom) + ".srm";
 
     g_lib = dlopen(core.c_str(), RTLD_NOW);
-    if (!g_lib) { LOGI("dlopen falhou: %s", dlerror()); return JNI_FALSE; }
+    if (!g_lib) { stage("ERRO dlopen: %s", dlerror()); return JNI_FALSE; }
+    stage("dlopen ok: %s", core.c_str());
     bool ok = sym(r_set_env, "retro_set_environment") && sym(r_set_video, "retro_set_video_refresh") &&
               sym(r_set_audio, "retro_set_audio_sample") && sym(r_set_audio_batch, "retro_set_audio_sample_batch") &&
               sym(r_set_poll, "retro_set_input_poll") && sym(r_set_input, "retro_set_input_state") &&
@@ -366,34 +394,45 @@ JNIEXPORT jboolean JNICALL Java_org_retromax_Native_load(JNIEnv* env, jclass, js
     r_set_poll(poll_cb);
     r_set_input(input_cb);
     r_init();
+    stage("retro_init ok");
 
     retro_system_info info; memset(&info, 0, sizeof(info));
     r_get_info(&info);
+    stage("core: %s %s | need_fullpath=%d", info.library_name ? info.library_name : "?", info.library_version ? info.library_version : "?", (int)info.need_fullpath);
     retro_game_info gi; memset(&gi, 0, sizeof(gi));
     gi.path = rom.c_str();
     std::vector<uint8_t> buf;
     if (!info.need_fullpath) {
         FILE* f = fopen(rom.c_str(), "rb");
-        if (!f) { LOGI("rom nao abriu"); r_deinit(); dlclose(g_lib); g_lib = nullptr; return JNI_FALSE; }
+        if (!f) { stage("ERRO rom nao abriu: %s", rom.c_str()); r_deinit(); dlclose(g_lib); g_lib = nullptr; return JNI_FALSE; }
         fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
         buf.resize(sz > 0 ? (size_t)sz : 0);
         size_t n = fread(buf.data(), 1, buf.size(), f); (void)n;
         fclose(f);
         gi.data = buf.data(); gi.size = buf.size();
+        stage("rom lida: %lu bytes", (unsigned long)buf.size());
     }
+    stage("chamando retro_load_game...");
     if (!r_load(&gi)) {
-        LOGI("retro_load_game falhou");
+        stage("ERRO retro_load_game falhou (hw=%d fmt=%d)", (int)g_hw, g_fmt);
         r_deinit(); dlclose(g_lib); g_lib = nullptr; g_hw = false;
         return JNI_FALSE;
     }
     std::vector<uint8_t>().swap(buf);
     r_get_av(&g_av);
+    stage("load ok: hw=%d fmt=%d av=%ux%u max=%ux%u fps=%.2f audio=%.0f", (int)g_hw, g_fmt,
+          g_av.geometry.base_width, g_av.geometry.base_height, g_av.geometry.max_width, g_av.geometry.max_height,
+          g_av.timing.fps, g_av.timing.sample_rate);
     if (g_hw) {
         setupFbo();
+        stage("chamando context_reset...");
         if (g_hwcb.context_reset) g_hwcb.context_reset();
+        stage("context_reset ok");
     }
     g_loaded = true;
+    g_fc = 0;
     loadSram();
+    stage("pronto, rodando");
     return JNI_TRUE;
 }
 
@@ -401,6 +440,9 @@ JNIEXPORT void JNICALL Java_org_retromax_Native_frame(JNIEnv*, jclass, jint sw, 
     if (g_loaded) {
         if (g_hw) glBindFramebuffer(GL_FRAMEBUFFER, g_fbo);
         r_run();
+        g_fc++;
+        if (g_fc == 1) stage("primeiro frame ok");
+        else if (g_fc == 300) stage("300 frames ok");
     }
     draw(sw, sh);
 }
@@ -426,5 +468,17 @@ JNIEXPORT jint JNICALL Java_org_retromax_Native_sampleRate(JNIEnv*, jclass) {
 }
 
 JNIEXPORT void JNICALL Java_org_retromax_Native_saveSram(JNIEnv*, jclass) { writeSram(); }
+
+JNIEXPORT void JNICALL Java_org_retromax_Native_setLog(JNIEnv* env, jclass, jstring p) {
+    g_logPath = jstr(env, p);
+    g_logLines = 0;
+    FILE* f = fopen(g_logPath.c_str(), "w");
+    if (f) { fputs("INICIO\n", f); fclose(f); }
+}
+
+JNIEXPORT void JNICALL Java_org_retromax_Native_stage(JNIEnv* env, jclass, jstring m) {
+    std::string s = jstr(env, m);
+    stage("%s", s.c_str());
+}
 
 }  // extern "C"

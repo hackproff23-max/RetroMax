@@ -30,6 +30,16 @@ public class GameActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Native.setLog(new File(getFilesDir(), "last_run.log").getAbsolutePath());
+        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            @Override public void uncaughtException(Thread t, Throwable e) {
+                try {
+                    Native.stage("ERRO Java: " + e + (e.getCause() != null ? " / causa: " + e.getCause() : ""));
+                } catch (Throwable ignored) { }
+                if (prev != null) prev.uncaughtException(t, e);
+            }
+        });
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN
                 | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -112,6 +122,7 @@ public class GameActivity extends Activity {
         gl.onPause();
         stopAudio();
         if (loaded) Native.saveSram();
+        Native.stage(isFinishing() ? "FIM" : "PAUSA");
         super.onPause();
     }
 

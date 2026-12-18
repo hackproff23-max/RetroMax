@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Color;
@@ -114,6 +115,38 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         refresh();
+        checkLastRun();
+    }
+
+    /** Se o último jogo deu erro ou fechou de repente, mostra o log (com botão Copiar). */
+    private void checkLastRun() {
+        File f = new File(getFilesDir(), "last_run.log");
+        if (!f.exists()) return;
+        String log;
+        try {
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            byte[] b = new byte[(int) Math.min(f.length(), 6000)];
+            int n = in.read(b);
+            in.close();
+            log = new String(b, 0, Math.max(n, 0), "UTF-8");
+        } catch (Exception e) {
+            return;
+        }
+        f.delete();
+        boolean crashed = log.startsWith("INICIO") && !log.contains("FIM") && !log.contains("PAUSA");
+        boolean err = log.contains("ERRO");
+        if (!crashed && !err) return;
+        final String text = log;
+        dlg().setTitle(crashed ? "O jogo fechou de repente" : "Não foi possível iniciar o jogo")
+                .setMessage(text)
+                .setPositiveButton("Fechar", null)
+                .setNeutralButton("Copiar", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                        cm.setPrimaryClip(ClipData.newPlainText("RetroMax log", text));
+                        toast("Log copiado");
+                    }
+                }).show();
     }
 
     @Override public void onWindowFocusChanged(boolean f) {

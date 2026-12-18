@@ -9,4 +9,6 @@ public final class Native {
     public static native int readAudio(short[] out, int n);
     public static native int sampleRate();
     public static native void saveSram();
+    public static native void setLog(String path);
+    public static native void stage(String msg);
 }
